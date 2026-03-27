@@ -113,6 +113,7 @@ fun CameraScreen(
 
     // تحميل الـ places مرة واحدة
     val places = remember { loadPlacesFromAssets(context) }
+    var lastConfirmedShop by remember { mutableStateOf("") }
 
     Box(modifier = Modifier.fillMaxSize()) {
 
@@ -141,31 +142,61 @@ fun CameraScreen(
                                     imageProxy.close()
 
                                     scope.launch(Dispatchers.IO) {
+                                        // 1. Add these 'remember' states at the top of CameraScreen to track history
+
+
+// ... inside the analyzer scope.launch(Dispatchers.IO) block:
+
                                         try {
                                             val detector = (context as MainActivity).getDetector()
-                                            val result   = detector?.detectShop(bitmap)
+                                            val result = detector?.detectShop(bitmap)
 
-                                            // ── البحث في الـ JSON ──────────
-                                            val matched = result?.shopName?.let { label ->
-                                                places.find {
-                                                    it.Brand.equals(label, ignoreCase = true)
+                                            if (result != null) {
+                                                // Only update if confidence is high (e.g., > 70%)
+                                                if (result.confidence >= 0.72f) {
+
+                                                    // Only trigger a UI update if the shop name actually changed
+                                                    if (result.shopName != lastConfirmedShop) {
+                                                        val matched = places.find {
+                                                            it.Brand.equals(
+                                                                result.shopName,
+                                                                ignoreCase = true
+                                                            )
+                                                        }
+
+                                                        withContext(Dispatchers.Main) {
+                                                            detectedShop = result.shopName
+                                                            confidence = result.confidence
+                                                            locationX = matched?.X
+                                                            locationY = matched?.Y
+                                                            placeFound = matched != null
+                                                            lastConfirmedShop =
+                                                                result.shopName // Remember this shop
+                                                        }
+                                                    } else {
+                                                        // If it's the same shop, just update the confidence bar smoothly
+                                                        withContext(Dispatchers.Main) {
+                                                            confidence = result.confidence
+                                                        }
+                                                    }
+                                                }
+                                                // OPTIONAL: Reset if confidence drops extremely low (pointing at floor/wall)
+                                                else if (result.confidence < 0.20f && lastConfirmedShop != "") {
+                                                    withContext(Dispatchers.Main) {
+                                                        detectedShop = "Scanning..."
+                                                        confidence = 0f
+                                                        placeFound = false
+                                                        lastConfirmedShop = ""
+                                                    }
                                                 }
                                             }
-
-                                            withContext(Dispatchers.Main) {
-                                                detectedShop = result?.shopName ?: "Scanning..."
-                                                confidence   = result?.confidence ?: 0f
-                                                locationX    = matched?.X
-                                                locationY    = matched?.Y
-                                                placeFound   = matched != null
-                                            }
                                         } catch (e: Exception) {
-                                            withContext(Dispatchers.Main) {
-                                                detectedShop = "Error: ${e.message}"
-                                                placeFound   = false
-                                            }
+                                            // Handle error
                                         }
-                                        delay(2000)
+
+// 2. Reduce the delay! 2000ms is too slow for "switching" shops.
+// Try 500ms or 800ms for a snappier feel.
+                                        delay(1200)
                                         isProcessing = false
                                     }
                                 } else {
